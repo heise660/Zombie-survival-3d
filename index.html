@@ -33,9 +33,8 @@ button{border:0;border-radius:9px;background:#304454;color:white;font-weight:bol
  <div id="healthOuter"><div id="health"></div></div>
  <canvas id="screen"></canvas>
  <div id="controls">
-  <div class="pad">
-   <span></span><button data-move="forward">▲</button><span></span>
-   <button data-move="left">◀</button><button data-move="back">▼</button><button data-move="right">▶</button>
+  <div id="joystick" aria-label="Joystick zum Bewegen">
+   <div id="stickKnob"></div><div id="joyLabel">BEWEGEN</div>
   </div>
   <div class="actions"><button class="jump" id="jumpBtn">SPRINGEN</button><button class="fire" id="fireBtn">SCHIESSEN</button></div>
  </div>
@@ -56,21 +55,29 @@ button{border:0;border-radius:9px;background:#304454;color:white;font-weight:bol
 const canvas=document.getElementById('screen'),ctx=canvas.getContext('2d');
 const $=id=>document.getElementById(id);
 let score=0,coins=0,life=100,angle=0,over=false,paused=false,god=false,aim=false,weapon='Pistole',rapidAt=0;
-let zombies=[],shots=[],held={},last=0,jump=0,jumpV=0,gameSpeed=1,high=0;
+let player={x:0,z:0},zombies=[],shots=[],held={},jump=0,jumpV=0,gameSpeed=1,high=0;
 try{high=Number(localStorage.getItem('benZombieHigh')||0)}catch(e){}
 function resize(){const r=canvas.getBoundingClientRect();canvas.width=Math.max(320,Math.floor(r.width*devicePixelRatio));canvas.height=Math.max(220,Math.floor(r.height*devicePixelRatio));ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0)}
 window.addEventListener('resize',resize);resize();
-function addZombie(){zombies.push({x:(Math.random()-.5)*12,z:8+Math.random()*16,hp:1,fire:Math.random()*2})}
+function addZombie(){
+ const a=Math.random()*Math.PI*2,d=10+Math.random()*12;
+ zombies.push({x:player.x+Math.sin(a)*d,z:player.z+Math.cos(a)*d,hp:1,fire:Math.random()*2,roam:Math.random()*Math.PI*2,change:1+Math.random()*3});
+}
 function targetCount(){return Math.min(12,3+Math.floor(score/100))}
 function fillZ(){while(zombies.length<targetCount())addZombie()}
-function reset(){score=0;life=100;angle=0;over=false;paused=false;zombies=[];shots=[];for(let i=0;i<3;i++)addZombie();updateHud();$('overlay').style.display='none'}
+function reset(){score=0;life=100;angle=0;player={x:0,z:0};over=false;paused=false;zombies=[];shots=[];for(let i=0;i<3;i++)addZombie();updateHud();$('overlay').style.display='none'}
 function updateHud(){$('life').textContent=life;$('score').textContent=score;$('coins').textContent=coins;$('count').textContent=zombies.length;$('health').style.width=life+'%'}
 function toast(s){$('toast').textContent=s;$('toast').style.display='block';setTimeout(()=>$('toast').style.display='none',1400)}
-function project(x,z){const w=canvas.clientWidth,h=canvas.clientHeight,scale=360/(z+3);return {x:w/2+(x*Math.cos(angle)-z*Math.sin(angle))*scale,y:h*.53+(x*Math.sin(angle)+z*Math.cos(angle))*scale,scale}}
-function fire(){if(over||paused)return;const now=performance.now();if(weapon==='Rapid'&&now-rapidAt<180)return;rapidAt=now;
- if(aim&&zombies.length){let best=zombies[0],bd=1e9;for(const z of zombies){let d=z.x*z.x+z.z*z.z;if(d<bd){bd=d;best=z}}angle=Math.atan2(best.x,best.z)}
+function project(x,z){
+ const dx=x-player.x,dz=z-player.z,w=canvas.clientWidth,h=canvas.clientHeight,scale=360/(dz+8);
+ const side=dx*Math.cos(angle)-dz*Math.sin(angle),depth=dx*Math.sin(angle)+dz*Math.cos(angle);
+ return {x:w/2+side*scale,y:h*.53+depth*scale*.22,scale,depth};
+}
+function fire(){
+ if(over||paused)return;const now=performance.now();if(weapon==='Rapid'&&now-rapidAt<180)return;rapidAt=now;
+ if(aim&&zombies.length){let best=zombies[0],bd=1e9;for(const z of zombies){let d=(z.x-player.x)**2+(z.z-player.z)**2;if(d<bd){bd=d;best=z}}angle=Math.atan2(best.x-player.x,best.z-player.z)}
  const spread=weapon==='Dreifach'?[ -.13,0,.13 ]:[0];
- spread.forEach(a=>shots.push({x:0,z:0,dx:Math.sin(angle+a)*.7,dz:Math.cos(angle+a)*.7,life:36}));
+ spread.forEach(a=>shots.push({x:player.x,z:player.z,dx:Math.sin(angle+a),dz:Math.cos(angle+a),life:42}));
 }
 function hit(){if(god)return;life=Math.max(0,life-10);updateHud();if(life<=0)die()}
 function die(){if(over)return;over=true;paused=true;showDeath()}
@@ -92,10 +99,10 @@ function showShop(){
  const list=$('shopItems');
  items.forEach(item=>{
    const row=document.createElement('div');row.className='shoprow';
-  const info=document.createElement('div');info.innerHTML=`<b>${item.name}</b><small>${item.desc}</small>`;
-  const btn=document.createElement('button');btn.textContent=`🪙 ${item.cost}`;
-  btn.onclick=()=>buy(item.id,item.cost);
-  row.append(info,btn);list.append(row);
+   const info=document.createElement('div');info.innerHTML=`<b>${item.name}</b><small>${item.desc}</small>`;
+   const btn=document.createElement('button');btn.textContent=`🪙 ${item.cost}`;
+   btn.onclick=()=>buy(item.id,item.cost);
+   row.append(info,btn);list.append(row);
  });
  $('backBtn').onclick=()=>{if(over)showDeath();else $('overlay').style.display='none'};
 }
@@ -108,31 +115,94 @@ function buy(id,cost){if(coins<cost){toast('Nicht genug Münzen!');return}coins-
 function draw(){
  const w=canvas.clientWidth,h=canvas.clientHeight;ctx.clearRect(0,0,w,h);
  const sky=ctx.createLinearGradient(0,0,0,h);sky.addColorStop(0,'#243d50');sky.addColorStop(.52,'#52634f');sky.addColorStop(.53,'#263b2b');sky.addColorStop(1,'#101b16');ctx.fillStyle=sky;ctx.fillRect(0,0,w,h);
- ctx.strokeStyle='#52634a';ctx.globalAlpha=.5;for(let i=1;i<12;i++){let y=h*.53+i*i*2.4;ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke()}ctx.globalAlpha=1;
- zombies.forEach(z=>{let p=project(z.x,z.z);if(p.scale<2)return;let s=Math.min(90,p.scale*.7);ctx.fillStyle='#426b43';ctx.fillRect(p.x-s*.28,p.y-s,s*.56,s*.9);ctx.fillStyle='#b8d28a';ctx.fillRect(p.x-s*.2,p.y-s*.72,s*.12,s*.1);ctx.fillRect(p.x+s*.08,p.y-s*.72,s*.12,s*.1);ctx.fillStyle='#17251b';ctx.fillRect(p.x-s*.12,p.y-s*.42,s*.24,s*.07)});
- shots.forEach(b=>{let p=project(b.x,b.z);ctx.fillStyle='#d9e0e5';ctx.beginPath();ctx.arc(p.x,p.y,Math.max(2,p.scale*.025),0,Math.PI*2);ctx.fill()});
+ ctx.strokeStyle='#52634a';ctx.globalAlpha=.5;
+ for(let i=1;i<12;i++){let y=h*.53+i*i*2.4;ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke()}
+ ctx.globalAlpha=1;
+ const visible=zombies.map(z=>({z,p:project(z.x,z.z)})).sort((a,b)=>b.p.depth-a.p.depth);
+ visible.forEach(({z,p})=>{
+  if(p.depth<1||p.scale<2||p.x<-100||p.x>w+100)return;
+  let s=Math.min(90,p.scale*.7);ctx.fillStyle='#426b43';ctx.fillRect(p.x-s*.28,p.y-s,s*.56,s*.9);
+  ctx.fillStyle='#b8d28a';ctx.fillRect(p.x-s*.2,p.y-s*.72,s*.12,s*.1);ctx.fillRect(p.x+s*.08,p.y-s*.72,s*.12,s*.1);
+  ctx.fillStyle='#17251b';ctx.fillRect(p.x-s*.12,p.y-s*.42,s*.24,s*.07);
+ });
+ shots.forEach(b=>{let p=project(b.x,b.z);if(p.depth>0){ctx.fillStyle='#d9e0e5';ctx.beginPath();ctx.arc(p.x,p.y,Math.max(2,p.scale*.025),0,Math.PI*2);ctx.fill()}});
  ctx.strokeStyle='white';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(w/2-9,h/2);ctx.lineTo(w/2+9,h/2);ctx.moveTo(w/2,h/2-9);ctx.lineTo(w/2,h/2+9);ctx.stroke();
  if(jump>0){ctx.fillStyle='#ffffff22';ctx.beginPath();ctx.ellipse(w/2,h*.75,30,8,0,0,Math.PI*2);ctx.fill()}
 }
-function update(dt){if(over||paused)return;dt=Math.min(dt,.05)*gameSpeed;
- if(held.left)angle-=dt*1.7;if(held.right)angle+=dt*1.7;
- if(held.forward||held.backward){zombies.forEach(z=>{z.z+=held.forward?dt*2:-dt*2})}
+function update(dt){
+ if(over||paused)return;dt=Math.min(dt,.05)*gameSpeed;
+ const forward=(held.forward?1:0)-(held.back?1:0),side=(held.right?1:0)-(held.left?1:0);
+ if(forward||side){
+  const length=Math.hypot(forward,side),f=forward/length*dt*5,s=side/length*dt*5;
+  player.x+=Math.sin(angle)*f+Math.cos(angle)*s;
+  player.z+=Math.cos(angle)*f-Math.sin(angle)*s;
+ }
  if(jump>0){jump+=jumpV*dt;jumpV-=22*dt;if(jump<=0){jump=0;jumpV=0}}
- shots.forEach(b=>{b.x+=b.dx*dt*14;b.z+=b.dz*dt*14;b.life--});
+ shots.forEach(b=>{b.x+=b.dx*dt*18;b.z+=b.dz*dt*18;b.life--});
+ for(const b of shots){
+  for(const z of zombies){
+   const dx=z.x-b.x,dz=z.z-b.z;
+   if(dx*dx+dz*dz<.8){z.hp-=1+upgrades.damage;if(z.hp<=0){z.dead=true;score+=10;coins+=5}b.life=0;break}
+  }
+ }
  shots=shots.filter(b=>b.life>0);
- for(const b of shots){for(const z of zombies){let dx=z.x-b.x,dz=z.z-b.z;if(dx*dx+dz*dz<.7){z.hp-=1+upgrades.damage;if(z.hp<=0){z.dead=true;score+=10;coins+=5}b.life=0;break}}}
  zombies=zombies.filter(z=>!z.dead);
- zombies.forEach(z=>{const d=Math.hypot(z.x,z.z);if(d>1.8){z.x-=Math.sign(z.x)*dt*.25;z.z-=dt*(.16+score/1800)}else{z.fire+=dt;if(z.fire>2+Math.floor(score/100)){z.fire=0;hit()}}});
+ zombies.forEach(z=>{
+  const dx=player.x-z.x,dz=player.z-z.z,d=Math.hypot(dx,dz);
+  z.change-=dt;
+  if(z.change<=0){z.roam+=((Math.random()-.5)*1.8);z.change=1+Math.random()*3}
+  let vx=Math.cos(z.roam)*.35,vz=Math.sin(z.roam)*.35;
+  if(d<14){vx+=(dx/(d||1))*1.15;vz+=(dz/(d||1))*1.15}
+  const vl=Math.hypot(vx,vz)||1;
+  z.x+=vx/vl*dt*(1+Math.min(score/500,1.5));
+  z.z+=vz/vl*dt*(1+Math.min(score/500,1.5));
+  if(d<1.6){z.fire+=dt;if(z.fire>1.8){z.fire=0;hit()}}
+ });
  fillZ();updateHud();
 }
 let prev=0;function loop(t){let dt=(t-prev)/1000||0;prev=t;update(dt);draw();requestAnimationFrame(loop)}requestAnimationFrame(loop);
-document.querySelectorAll('[data-move]').forEach(b=>{const k=b.dataset.move;b.addEventListener('pointerdown',e=>{e.preventDefault();held[k]=true});['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,()=>held[k]=false))});
+// Virtueller Joystick: ziehen zum Bewegen, loslassen zum Stoppen
+const joystick=$('joystick'),stickKnob=$('stickKnob');
+let joyPointer=null;
+function resetJoystick(){
+ joyPointer=null;held.forward=held.back=held.left=held.right=false;
+ stickKnob.style.left='50%';stickKnob.style.top='50%';
+}
+function moveJoystick(e){
+ const r=joystick.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2;
+ let dx=e.clientX-cx,dy=e.clientY-cy;
+ const max=34,len=Math.hypot(dx,dy);
+ if(len>max){dx=dx/len*max;dy=dy/len*max}
+ stickKnob.style.left=`calc(50% + ${dx}px)`;stickKnob.style.top=`calc(50% + ${dy}px)`;
+ const threshold=10;
+ held.left=dx < -threshold;held.right=dx > threshold;
+ held.forward=dy < -threshold;held.back=dy > threshold;
+}
+joystick.addEventListener('pointerdown',e=>{
+ e.preventDefault();joyPointer=e.pointerId;joystick.setPointerCapture(e.pointerId);moveJoystick(e);
+});
+joystick.addEventListener('pointermove',e=>{if(e.pointerId===joyPointer)moveJoystick(e)});
+['pointerup','pointercancel','lostpointercapture'].forEach(ev=>joystick.addEventListener(ev,resetJoystick));
 $('fireBtn').addEventListener('pointerdown',e=>{e.preventDefault();fire()});
 $('jumpBtn').addEventListener('pointerdown',e=>{e.preventDefault();if(!over&&!paused&&jump===0){jump=.01;jumpV=8}});
-let dragX=null;canvas.addEventListener('pointerdown',e=>{dragX=e.clientX});canvas.addEventListener('pointermove',e=>{if(dragX!==null){angle+=(e.clientX-dragX)*.008;dragX=e.clientX}});canvas.addEventListener('pointerup',()=>dragX=null);canvas.addEventListener('pointercancel',()=>dragX=null);
-window.addEventListener('keydown',e=>{if(e.key==='w'||e.key==='ArrowUp')held.forward=true;if(e.key==='s'||e.key==='ArrowDown')held.backward=true;if(e.key==='a'||e.key==='ArrowLeft')held.left=true;if(e.key==='d'||e.key==='ArrowRight')held.right=true;if(e.code==='Space'&&jump===0){jump=.01;jumpV=8}if(e.key==='f')fire()});
-window.addEventListener('keyup',e=>{if(['w','ArrowUp'].includes(e.key))held.forward=false;if(['s','ArrowDown'].includes(e.key))held.backward=false;if(['a','ArrowLeft'].includes(e.key))held.left=false;if(['d','ArrowRight'].includes(e.key))held.right=false});
-$('adminToggle').onclick=()=>{if($('adminPanel').style.display==='block'){$('adminPanel').style.display='none';return}const p=prompt('Admin-Passwort:');if(p==='11781'){$('adminPanel').style.display='block';positionAdmin()}else if(p!==null)toast('Falsches Passwort')};
+let dragX=null;canvas.addEventListener('pointerdown',e=>{dragX=e.clientX});
+canvas.addEventListener('pointermove',e=>{if(dragX!==null){angle+=(e.clientX-dragX)*.008;dragX=e.clientX}});
+canvas.addEventListener('pointerup',()=>dragX=null);canvas.addEventListener('pointercancel',()=>dragX=null);
+window.addEventListener('keydown',e=>{
+ if(e.key==='w'||e.key==='ArrowUp')held.forward=true;if(e.key==='s'||e.key==='ArrowDown')held.back=true;
+ if(e.key==='a'||e.key==='ArrowLeft')held.left=true;if(e.key==='d'||e.key==='ArrowRight')held.right=true;
+ if(e.code==='Space'&&jump===0){jump=.01;jumpV=8}if(e.key==='f')fire()
+});
+window.addEventListener('keyup',e=>{
+ if(['w','ArrowUp'].includes(e.key))held.forward=false;if(['s','ArrowDown'].includes(e.key))held.back=false;
+ if(['a','ArrowLeft'].includes(e.key))held.left=false;if(['d','ArrowRight'].includes(e.key))held.right=false
+});
+$('adminToggle').onclick=()=>{
+ if($('adminPanel').style.display==='block'){$('adminPanel').style.display='none';return}
+ const p=prompt('Admin-Passwort:');
+ if(p==='11781'){$('adminPanel').style.display='block';positionAdmin()}
+ else if(p!==null)toast('Falsches Passwort')
+};
 $('adminShopBtn').onclick=showShop;
 $('godBtn').onclick=()=>{god=!god;$('godBtn').textContent='God Mode: '+(god?'AN':'AUS')};
 $('aimBtn').onclick=()=>{aim=!aim;$('aimBtn').textContent='Auto-Aim: '+(aim?'AN':'AUS')};
@@ -142,35 +212,26 @@ $('zAddBtn').onclick=()=>{for(let i=0;i<3;i++)addZombie();updateHud()};
 $('pointsBtn').onclick=()=>{score+=100;fillZ();updateHud()};
 $('coinsAdminBtn').onclick=()=>{const amount=Number(prompt('Wie viele Münzen möchtest du dir geben?','1000'));if(Number.isFinite(amount)&&amount>0){coins+=Math.floor(amount);updateHud();toast('Münzen hinzugefügt!')}};
 $('restartAdmin').onclick=reset;
-
-/* Admin-Panel mit dem Finger oder der Maus am Kopfbereich verschieben */
 const adminPanel=$('adminPanel'),adminHeader=$('adminHeader');
 let panelDrag=false,panelStartX=0,panelStartY=0,panelLeft=0,panelTop=0;
 function positionAdmin(){
  const r=adminPanel.getBoundingClientRect();
  if(!adminPanel.dataset.positioned){
   adminPanel.style.left=Math.max(5,window.innerWidth-r.width-8)+'px';
-  adminPanel.style.top='105px';
-  adminPanel.style.right='auto';
-  adminPanel.dataset.positioned='1';
+  adminPanel.style.top='105px';adminPanel.style.right='auto';adminPanel.dataset.positioned='1';
  }
 }
 adminHeader.addEventListener('pointerdown',e=>{
- e.preventDefault();positionAdmin();panelDrag=true;
- const r=adminPanel.getBoundingClientRect();
- panelStartX=e.clientX;panelStartY=e.clientY;panelLeft=r.left;panelTop=r.top;
- adminHeader.setPointerCapture(e.pointerId);
+ e.preventDefault();positionAdmin();panelDrag=true;const r=adminPanel.getBoundingClientRect();
+ panelStartX=e.clientX;panelStartY=e.clientY;panelLeft=r.left;panelTop=r.top;adminHeader.setPointerCapture(e.pointerId)
 });
 adminHeader.addEventListener('pointermove',e=>{
- if(!panelDrag)return;
- const maxLeft=window.innerWidth-adminPanel.offsetWidth;
- const maxTop=window.innerHeight-adminPanel.offsetHeight;
+ if(!panelDrag)return;const maxLeft=window.innerWidth-adminPanel.offsetWidth,maxTop=window.innerHeight-adminPanel.offsetHeight;
  adminPanel.style.left=Math.max(0,Math.min(maxLeft,panelLeft+e.clientX-panelStartX))+'px';
- adminPanel.style.top=Math.max(0,Math.min(maxTop,panelTop+e.clientY-panelStartY))+'px';
+ adminPanel.style.top=Math.max(0,Math.min(maxTop,panelTop+e.clientY-panelStartY))+'px'
 });
 function stopPanelDrag(){panelDrag=false}
-adminHeader.addEventListener('pointerup',stopPanelDrag);
-adminHeader.addEventListener('pointercancel',stopPanelDrag);
+adminHeader.addEventListener('pointerup',stopPanelDrag);adminHeader.addEventListener('pointercancel',stopPanelDrag);
 canvas.addEventListener('contextmenu',e=>e.preventDefault());
 reset();
 })();
